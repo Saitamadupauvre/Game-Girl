@@ -57,8 +57,12 @@ On the Nucleo, use the user USB connector (check UM2861 for its number), not the
 
 - [ ] `dmesg -w` shows a new full-speed device and `hid-generic … Gamepad`.
 - [ ] `lsusb -v`: interface class 3 (HID), endpoint `0x81` interrupt IN.
-- [ ] `usbhid-dump` + `hid-decode`: the report descriptor matches `hid.c`.
-- [ ] `evtest`: every button gives the expected code, press and release, and the D-pad gives the right hat values including diagonals.
+- [ ] `usbhid-dump` + `hid-decode`: the report descriptor matches `hid.c` (80 bytes, two collections). If `hid-generic` doesn't bind, the descriptor didn't go out in two EP0 packets: check `DIEPTSIZ0` (`PKTCNT = 2`, `XFRSIZ = 80`) in the debugger.
+- [ ] Only one input device appears (`ls /dev/input/by-id/`): the vendor status collection makes none.
+- [ ] `evtest`: every button gives the expected code, press and release, and the D-pad gives the right hat values including diagonals. Input reports start with ID `0x01`.
+- [ ] Status report: `HIDIOCGFEATURE` on `/dev/hidrawN` with `buf[0] = 2` returns 30 bytes, ID `0x02`, version `0x01`, uptime increasing between reads. After a power-on: reset cause POR/BOR + PIN, previous-boot fault `0x00`, hang counts 0.
+- [ ] Status after a forced USB failure that recovers (`return FAULT_USB_HSI48` once in GDB): USB fault count 1, USB active fault `0x00`.
+- [ ] Status after a watchdog reset in the USB task: reset cause IWDG + PIN, USB hang count 1, previous-boot fault = the last fault logged before the reset. Still the same after 10 s (the clean-run clear doesn't touch the snapshot).
 - [ ] Idle rate: with no button change, reports follow `SET_IDLE` (0 = only on change).
 - [ ] Holding buttons and pressing quickly: no missed or stuck reports.
 - [ ] Timing: the turnaround (`TRDT = 0x8` at 24 MHz) holds; no transaction errors in `dmesg`.
