@@ -29,6 +29,9 @@ void hard_reset_usb(void);
 // Non-blocking: queues a HID report on EP1 when the buttons changed.
 void usb_hid_send_if_changed(const input_state_t *inputs);
 
+// Keeps the packed status report (HID_STATUS_SIZE bytes, hid_pack_status()) for GET_REPORT.
+void usb_hid_set_status(const uint8_t *status);
+
 // Soft replug
 bool usb_waiting_for_host(void);    // Bus active and not configured, or EP1 report not collected
 uint32_t usb_host_activity(void);   // ++ on bus reset, SETUP, EP1 report collected

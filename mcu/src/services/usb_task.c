@@ -7,6 +7,7 @@
   *           + Start USB with retries, then give up without stopping the main loop
   *           + Send the button report while USB runs
   *           + Detect a stalled host and soft replug
+  *           + Publish the status report while USB runs
   ******************************************************************************
   *
   * State machine: STARTING -> RUNNING, or BACKOFF -> STARTING again, or FAILED. usb.c does the
@@ -22,6 +23,10 @@
   * USB_REPLUG_LIMIT replugs without a clean run, USB is reset and left FAILED. A suspended bus
   * never counts as a stall.
   *
+  * Status: each RUNNING pass gathers a hid_status_t from fault.c, reset_guard.c, the uptime and
+  * its own replug total, packs it and hands it to usb.c for GET_REPORT. replugs is cleared by a
+  * clean run, so the report uses replug_total instead.
+  *
   * Tests with usb.c faked: tests/test_usb_task.c.
   ******************************************************************************
   */
@@ -29,7 +34,9 @@
 #include "usb.h"
 #include "fault.h"
 #include "hardware_clock.h"
+#include "hid.h"
 #include "inputs.h"
+#include "reset_guard.h"
 #include "timer_api.h"
 
 #include <stdint.h>
@@ -56,6 +63,7 @@ static deadline_t backoff_timer;
 static deadline_t stall_timer;
 static uint32_t last_activity;
 static uint8_t replugs;
+static uint8_t replug_total;    // Every replug this boot, saturating: the status report's count
 
 #ifdef GAME_GIRL_HOST_TEST
 void usb_task_reset_test(void)
@@ -66,8 +74,29 @@ void usb_task_reset_test(void)
     stall_timer = (deadline_t){0};
     last_activity = 0;
     replugs = 0;
+    replug_total = 0;
 }
 #endif
+
+static void publish_status(void)
+{
+    hid_status_t status;
+
+    for (uint8_t i = 0; i < FAULT_SUBSYS_COUNT; i++) {
+        status.active_fault[i] = fault_read_active((fault_subsystem_t)i);
+        status.fault_count[i] = fault_read_count((fault_subsystem_t)i);
+        status.hang_count[i] = reset_guard_boot_count((fault_subsystem_t)i);
+    }
+
+    status.prev_boot_fault = fault_prev_boot();
+    status.reset_cause = reset_guard_boot_cause();
+    status.replugs = replug_total;
+    status.uptime_ms = time_now_ms();
+
+    uint8_t packed[HID_STATUS_SIZE];
+    hid_pack_status(&status, packed);
+    usb_hid_set_status(packed);
+}
 
 static void restart_stall_watch(void)
 {
@@ -132,6 +161,9 @@ static void usb_task_watch_host(void)
     }
 
     replugs++;
+    if (replug_total < UINT8_MAX) {
+        replug_total++;
+    }
     usb_soft_disconnect();
     timer_start(&backoff_timer, USB_REPLUG_OFF_MS);
     state = USB_TASK_REPLUG;
@@ -151,6 +183,7 @@ void usb_task(void)
         break;
 
     case USB_TASK_RUNNING:
+        publish_status();
         usb_hid_send_if_changed(inputs_get());
         usb_task_watch_host();
         break;

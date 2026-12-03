@@ -48,6 +48,7 @@ static void handle_tasks(void)
 static void init_system(void)
 {
     init_backup();      // First: fault_log() saves the last fault to a backup register, even a clock fault
+    init_fault();       // Before any fault_log(): keeps the previous boot's last fault
 
     // init_timer() reads the clock speed it sets. On failure the chip stays at 4 MHz, on succes it goes up to 24Mhz
     fault_t init_fault = init_hardware_clock();

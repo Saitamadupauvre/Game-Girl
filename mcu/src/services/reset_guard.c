@@ -27,6 +27,10 @@
   *   - After GUARD_CLEAN_RUN_MS without a hang, the counts of the enabled subsystems are cleared.
   *     A disabled subsystem stays off until the next non-watchdog reset.
   *
+  * Boot snapshot: init_reset_guard() keeps the reset cause and the counts it decided, for the
+  * status report. The live counts are no use there: the clean-run clear usually runs before the
+  * Pi has booted far enough to read them.
+  *
   * Tests: tests/test_reset_guard.c. Degraded modes: docs/mcu/power-and-usb-fallback.md.
   ******************************************************************************
   */
@@ -51,6 +55,9 @@
 static uint32_t counts;
 static deadline_t clean_run;
 static bool cleared;
+
+static uint8_t boot_cause;      // reset_guard_cause() of this boot's RCC_CSR
+static uint32_t boot_counts;    // Packed counts right after reset_guard_decide()
 
 
 static uint32_t count_get(uint32_t packed, fault_subsystem_t subsys)
@@ -109,12 +116,39 @@ uint32_t reset_guard_clear_enabled(uint32_t packed)
     return packed;
 }
 
+uint8_t reset_guard_cause(uint32_t csr_flags)
+{
+    static const struct {
+        uint32_t csr;
+        uint8_t cause;
+    } reset_culprit[] = {
+        { RCC_CSR_BORRSTF,  RESET_CAUSE_POWER },
+        { RCC_CSR_PINRSTF,  RESET_CAUSE_PIN },
+        { RCC_CSR_SFTRSTF,  RESET_CAUSE_SOFTWARE },
+        { RCC_CSR_IWDGRSTF, RESET_CAUSE_IWDG },
+        { RCC_CSR_WWDGRSTF, RESET_CAUSE_WWDG },
+        { RCC_CSR_LPWRRSTF, RESET_CAUSE_LOW_POWER },
+        { RCC_CSR_OBLRSTF,  RESET_CAUSE_OPTION_BYTE },
+    };
+
+    uint8_t cause = 0u;
+    for (uint32_t i = 0u; i < (sizeof reset_culprit / sizeof reset_culprit[0]); i++) {
+        if ((csr_flags & reset_culprit[i].csr) != 0u) {
+            cause |= reset_culprit[i].cause;
+        }
+    }
+
+    return cause;
+}
+
 
 void init_reset_guard(void)
 {
     const uint32_t flags = reset_flags_read_clear();
 
     counts = reset_guard_decide(flags, breadcrumb_fetch(), backup_read(BKP_HANG_COUNTS));
+    boot_cause = reset_guard_cause(flags);
+    boot_counts = counts;
     backup_write(BKP_HANG_COUNTS, counts);
     breadcrumb_set(FAULT_SUBSYS_NONE);
 
@@ -137,6 +171,20 @@ void init_reset_guard(void)
 bool reset_guard_enabled(fault_subsystem_t subsys)
 {
     return !reset_guard_is_disabled(counts, subsys);
+}
+
+uint8_t reset_guard_boot_cause(void)
+{
+    return boot_cause;
+}
+
+uint8_t reset_guard_boot_count(fault_subsystem_t subsys)
+{
+    if (subsys >= FAULT_SUBSYS_COUNT) {
+        return 0u;
+    }
+
+    return (uint8_t)count_get(boot_counts, subsys);
 }
 
 void reset_guard_task(void)

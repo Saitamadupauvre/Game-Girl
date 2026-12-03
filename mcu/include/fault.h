@@ -65,12 +65,17 @@ static inline uint8_t fault_step(fault_t f)
     return (uint8_t)((uint8_t)f & 0xFu);
 }
 
+// Right after init_backup(), before anything can fault_log(): keeps the previous boot's last fault, then clears the slot.
+void init_fault(void);
+
 void fault_log(fault_t f);
 void fault_clear_failure(fault_subsystem_t subsys);
 void fault_set_failure(fault_t f);
 
 fault_t fault_read_active(fault_subsystem_t subsys);
 fault_t fault_first_active(void);   // Lowest subsystem first: a clock fault also stops USB, so it is the cause
+fault_t fault_prev_boot(void);      // Last fault logged before the latest reset, FAULT_NONE after a power cut
+uint8_t fault_read_count(fault_subsystem_t subsys);     // Faults logged this boot, saturates at 255
 
 #ifdef GAME_GIRL_HOST_TEST
 // Host tests only: clear the history and the active faults, as at power-on.

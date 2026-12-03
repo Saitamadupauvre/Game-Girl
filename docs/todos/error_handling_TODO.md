@@ -85,7 +85,7 @@ Tracked in #43.
 - [x] `led.md`: third LED, blink table, timing.
 - [ ] PCB: add a third (fault) LED. Port G pins 2–15 need `IO2SV` and a powered VDDIO2 pin, so prefer other ports for the LEDs.
 - [x] LED GPIO driver: `set_GPIO_led_pins()` and `write_GPIO_leds()` in `gpio.c` (PC7/PB7/PG2, `IO2SV` set first), driven by `led_task()` in `led_task.c`, which the main loop runs last.
-- [ ] ~~Error counters for the status protocol~~ Moved to #17: `fault_count[]`, the reset guard's hang counts and the replug count already exist; nothing reads them until the protocol does.
+- [ ] ~~Error counters for the status protocol~~ Moved to #17: `fault_count[]`, the reset guard's hang counts and the replug count already exist; nothing reads them until the protocol does. Report design (feature report ID 2, layout v1): "Fault status report to the Pi" in [`../../TODOs.md`](../../TODOs.md).
 
 ## 7. Tests
 

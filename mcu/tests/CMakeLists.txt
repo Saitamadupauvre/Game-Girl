@@ -57,11 +57,12 @@ gamegirl_enable_warnings(gamegirl-fault-tests)
 
 add_test(NAME gamegirl-fault-tests COMMAND gamegirl-fault-tests)
 
-# usb.c and hardware_clock.c are not linked: test_usb_task.c fakes the functions usb_task.c calls
+# usb.c, hardware_clock.c and reset_guard.c are not linked: test_usb_task.c fakes the functions usb_task.c calls
 add_executable(gamegirl-usb-task-tests
     test_usb_task.c
     ../src/services/usb_task.c
     ../src/services/fault.c
+    ../src/services/hid.c
     ../src/common/timer_api.c
 )
 
