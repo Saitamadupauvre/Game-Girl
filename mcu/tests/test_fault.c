@@ -39,6 +39,11 @@ void backup_write(const uint32_t idx, const uint32_t value)
     }
 }
 
+uint32_t backup_read(const uint32_t idx)
+{
+    return (idx == BKP_LAST_FAULT) ? bkp_last_fault : 0u;
+}
+
 static void reset_backup_fake(void)
 {
     bkp_last_fault = NO_WRITE;
@@ -201,6 +206,73 @@ int test_backup_untouched_by_active_state_and_bad_codes(void)
     return 0;
 }
 
+int test_init_keeps_prev_boot_and_clears_slot(void)
+{
+    fault_reset_test();
+    reset_backup_fake();
+    bkp_last_fault = FAULT_USB_HOST_LOST;
+
+    init_fault();
+
+    CHECK_FAULT(fault_prev_boot(), FAULT_USB_HOST_LOST);
+    CHECK_FAULT(bkp_last_fault, FAULT_NONE);
+
+    return 0;
+}
+
+int test_log_after_init_keeps_prev_boot(void)
+{
+    fault_reset_test();
+    reset_backup_fake();
+    bkp_last_fault = FAULT_USB_HOST_LOST;
+
+    init_fault();
+    fault_log(FAULT_CLOCK_VOS);
+
+    CHECK_FAULT(fault_prev_boot(), FAULT_USB_HOST_LOST);
+    CHECK_FAULT(bkp_last_fault, FAULT_CLOCK_VOS);
+
+    return 0;
+}
+
+int test_init_rejects_garbage_slot(void)
+{
+    fault_reset_test();
+    reset_backup_fake();
+
+    bkp_last_fault = 0xF0u;         // Subsystem out of range
+    init_fault();
+    CHECK_FAULT(fault_prev_boot(), FAULT_NONE);
+
+    bkp_last_fault = 0x1234u;       // Wider than a fault_t
+    init_fault();
+    CHECK_FAULT(fault_prev_boot(), FAULT_NONE);
+
+    return 0;
+}
+
+int test_count_per_subsystem_and_saturates(void)
+{
+    fault_reset_test();
+    reset_backup_fake();
+
+    fault_log(FAULT_USB_HSI48);
+    fault_log(FAULT_USB_HOST_LOST);
+    fault_log(FAULT_CLOCK_VOS);
+
+    CHECK(fault_read_count(FAULT_SUBSYS_USB) == 2u);
+    CHECK(fault_read_count(FAULT_SUBSYS_CLOCK) == 1u);
+    CHECK(fault_read_count(FAULT_SUBSYS_SYS) == 0u);
+    CHECK(fault_read_count(FAULT_SUBSYS_COUNT) == 0u);
+
+    for (uint32_t i = 0u; i < 300u; i++) {
+        fault_log(FAULT_SYS_HARDFAULT);
+    }
+    CHECK(fault_read_count(FAULT_SUBSYS_SYS) == UINT8_MAX);
+
+    return 0;
+}
+
 int test_reset_clears_active(void)
 {
     fault_reset_test();
@@ -259,6 +331,22 @@ int main(void)
     }
 
     if (test_backup_untouched_by_active_state_and_bad_codes() != 0) {
+        return 1;
+    }
+
+    if (test_init_keeps_prev_boot_and_clears_slot() != 0) {
+        return 1;
+    }
+
+    if (test_log_after_init_keeps_prev_boot() != 0) {
+        return 1;
+    }
+
+    if (test_init_rejects_garbage_slot() != 0) {
+        return 1;
+    }
+
+    if (test_count_per_subsystem_and_saturates() != 0) {
         return 1;
     }
 

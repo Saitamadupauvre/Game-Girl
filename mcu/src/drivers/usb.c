@@ -43,7 +43,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
-
+#include <string.h>
 
 #define USB_CORE_TIMEOUT_MS     10UL    // Longest wait for any core flag (wait_comp_setup)
 #define USB_UVM_WAKEUP_MS       5UL     // UVM wake-up, not given in the datasheet: generous margin
@@ -65,6 +65,7 @@ enum {
     USB_SETUP_PACKET_SIZE = 8,
     USB_SETUP_PACKET_NBR = 3,
     USB_EP0_MAX_PACKET_SIZE = 64,
+    USB_EP0_MAX_TRANSFER_SIZE = 127,    // Based on RM0456 Chapter 72.15.46
 
     USB_HID_EP = 1,                 // Interrupt IN endpoint 0x81
     USB_HID_TX_FIFO = 1,            // Uses DIEPTXF1
@@ -263,27 +264,30 @@ static void ep0_stall(void)
 }
 
 /*
- * Queues one packet on IN endpoint ep. Returns false, without touching the
+ * Queues one transfer (one or multiple packets) on IN endpoint ep. Returns false, without touching the
  * endpoint, if the TX FIFO does not have room for data_len bytes.
  */
 static bool usb_in_packet_tx(uint8_t ep, const uint8_t *data, uint16_t data_len)
 {
+    const uint32_t ep_max_pkt_sz = (ep == 0) ? USB_EP0_MAX_PACKET_SIZE : USB_HID_EP_MAX_PACKET_SIZE;
+
     uint32_t words = usb_get_fifo_words(data_len);
     if (words > (OTG_DTXFSTS(ep) & OTG_DTXFSTS_INEPTFSAV_Msk)) {
         return false;
     }
 
-    OTG_DIEPTSIZ(ep) = (1UL << OTG_DIEPTSIZ_PKTCNT_Pos) | data_len;
+    const uint32_t pkt_count = (data_len == 0u) ? 1u : (data_len + ep_max_pkt_sz - 1u) / ep_max_pkt_sz;
+    OTG_DIEPTSIZ(ep) = (pkt_count << OTG_DIEPTSIZ_PKTCNT_Pos) | data_len;
     OTG_DIEPCTL(ep) |= OTG_DIEPCTL_EPENA | OTG_DIEPCTL_CNAK;
 
     usb_txfifo_write(ep, data, data_len);
     return true;
 }
 
-/* Sends one EP0 reply packet (data_len <= 64), or stalls EP0 if it cannot. */
+/* Sends one EP0 reply of up to 127 bytes, or stalls EP0 if it cannot. */
 static bool ep0_send(const uint8_t *data, uint16_t data_len)
 {
-    if (data_len > USB_EP0_MAX_PACKET_SIZE || !usb_in_packet_tx(0, data, data_len)) {
+    if (data_len > USB_EP0_MAX_TRANSFER_SIZE || !usb_in_packet_tx(0, data, data_len)) {
         ep0_stall();
         return false;
     }
@@ -527,7 +531,7 @@ void usb_hid_send_if_changed(const input_state_t *inputs)
     }
 
     const hid_report_t report = hid_pack(inputs->current);
-    const uint8_t bytes[HID_REPORT_SIZE] = {report.buttons, report.hat};
+    const uint8_t bytes[HID_REPORT_SIZE] = {report.id, report.buttons, report.hat};
 
     // The ISR writes hid_state, ep1_busy and DIEPCTL(1) (reset, SET_CONFIGURATION), so all of
     // the check-and-arm runs with the USB interrupt masked
@@ -535,6 +539,8 @@ void usb_hid_send_if_changed(const input_state_t *inputs)
 
     hid_state.last_report[0] = bytes[0];    // GET_REPORT returns the current state
     hid_state.last_report[1] = bytes[1];
+    hid_state.last_report[2] = bytes[2];
+    _Static_assert(HID_REPORT_SIZE == 3u, "Please update bytes[] and the last_report copy");
 
     const bool changed = (report.buttons != last_sent.buttons) || (report.hat != last_sent.hat);
     const uint8_t rate = hid_state.idle_rate;
@@ -552,6 +558,18 @@ void usb_hid_send_if_changed(const input_state_t *inputs)
         }
     }
 
+    usb_irq_enable();
+}
+
+void usb_hid_set_status(const uint8_t *status)
+{
+    if (status == NULL) {
+        return;
+    }
+
+    // GET_REPORT reads hid_state.status from the ISR
+    usb_irq_disable();
+    memcpy(hid_state.status, status, HID_STATUS_SIZE);
     usb_irq_enable();
 }
 

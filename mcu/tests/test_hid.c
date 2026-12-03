@@ -57,6 +57,7 @@ static int test_pack(void)
     }
 
     hid_report_t r = hid_pack(0);
+    CHECK(r.id == HID_REPORT_ID_GAMEPAD);       // Even with nothing pressed
     CHECK(r.buttons == 0 && r.hat == HAT_RELEASED);
 
     r = hid_pack(BTN_A | BTN_B | BTN_X | BTN_Y | BTN_L | BTN_R | BTN_SELECT | BTN_START);
@@ -86,6 +87,37 @@ static int test_pack_hat(void)
     // Unused bits of btn_t never reach the report
     const hid_report_t r = hid_pack(0xF000u);
     CHECK(r.buttons == 0 && r.hat == HAT_RELEASED);
+
+    return 0;
+}
+
+// The example from TODOs.md: I2C gauge down, USB took 2 attempts, last boot ended in a USB hang
+static int test_pack_status(void)
+{
+    hid_status_t st = {0};
+    st.active_fault[FAULT_SUBSYS_I2C] = (fault_t)0x50;
+    st.fault_count[FAULT_SUBSYS_USB] = 1;
+    st.fault_count[FAULT_SUBSYS_I2C] = 3;
+    st.prev_boot_fault = FAULT_USB_HOST_LOST;
+    st.reset_cause = 0x0A;      // IWDG | PIN
+    st.hang_count[FAULT_SUBSYS_USB] = 1;
+    st.replugs = 2;
+    st.uptime_ms = 83000u;      // 0x00014438
+
+    const uint8_t expected[HID_STATUS_SIZE] = {
+        0x02, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x50, 0x00,
+        0x00, 0x00, 0x01, 0x00, 0x00, 0x03, 0x00,
+        0x28, 0x0A,
+        0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x02,
+        0x38, 0x44, 0x01, 0x00,
+    };
+
+    uint8_t out[HID_STATUS_SIZE];
+    memset(out, 0xEE, sizeof(out));     // Every byte must be written
+    hid_pack_status(&st, out);
+    CHECK(memcmp(out, expected, sizeof(out)) == 0);
 
     return 0;
 }
@@ -152,13 +184,18 @@ static int test_hid_descriptors(void)
     hid_state_t s = {0};
 
     usb_reply_t r = get_desc(&s, RT_INTERFACE_IN, 0x22, 0, 255);
-    CHECK(r.type == USB_REPLY_DATA && r.len == 55);
-    CHECK(r.data[0] == 0x05 && r.data[54] == 0xC0);
+    CHECK(r.type == USB_REPLY_DATA && r.len == 80);
+    CHECK(r.data[0] == 0x05 && r.data[56] == 0xC0 && r.data[79] == 0xC0);    // Two collections
+    CHECK(r.data[6] == 0x85 && r.data[7] == HID_REPORT_ID_GAMEPAD);     // Report ID, first in the collection
+    CHECK(r.data[57] == 0x06 && r.data[58] == 0x00 && r.data[59] == 0xFF);  // Vendor page 0xFF00
+    CHECK(r.data[64] == 0x85 && r.data[65] == HID_REPORT_ID_STATUS);
+    CHECK(r.data[75] == 0x95 && r.data[76] == HID_STATUS_SIZE - 1u);    // Report Count, ID excluded
+    CHECK(r.data[77] == 0xB1);                                          // Feature
 
     r = get_desc(&s, RT_INTERFACE_IN, 0x21, 0, 255);
     CHECK(r.type == USB_REPLY_DATA && r.len == 9);
     CHECK(r.data[1] == 0x21);
-    CHECK((uint16_t)(r.data[7] | (r.data[8] << 8)) == 55);  // wDescriptorLength
+    CHECK((uint16_t)(r.data[7] | (r.data[8] << 8)) == 80);  // wDescriptorLength
 
     r = get_desc(&s, RT_INTERFACE_IN, 0x23, 0, 255);
     CHECK(r.type == USB_REPLY_STALL);
@@ -188,10 +225,30 @@ static int test_state_requests(void)
     r = setup(&s, RT_CLASS_OUT, REQ_SET_IDLE, 0x1200u, 0);
     CHECK(r.type == USB_REPLY_ZLP && s.idle_rate == 0x12);
 
-    s.last_report[0] = 0xAB;
-    s.last_report[1] = 0x05;
-    r = setup(&s, 0xA1, 0x01, 0x0100u, 2);      // GET_REPORT
-    CHECK(r.type == USB_REPLY_DATA && r.len == 2 && r.data[0] == 0xAB && r.data[1] == 0x05);
+    s.last_report[0] = HID_REPORT_ID_GAMEPAD;
+    s.last_report[1] = 0xAB;
+    s.last_report[2] = 0x05;
+    r = setup(&s, 0xA1, 0x01, 0x0101u, 3);      // GET_REPORT (input, ID 1)
+    CHECK(r.type == USB_REPLY_DATA && r.len == 3);
+    CHECK(r.data[0] == HID_REPORT_ID_GAMEPAD && r.data[1] == 0xAB && r.data[2] == 0x05);
+
+    r = setup(&s, 0xA1, 0x01, 0x0100u, 3);      // ID 0 isn't declared
+    CHECK(r.type == USB_REPLY_STALL);
+
+    r = setup(&s, 0xA1, 0x01, 0x0301u, 3);      // Feature, not input
+    CHECK(r.type == USB_REPLY_STALL);
+
+    s.status[0] = HID_REPORT_ID_STATUS;
+    s.status[29] = 0x5A;
+    r = setup(&s, 0xA1, 0x01, 0x0302u, 64);     // GET_REPORT (feature, ID 2)
+    CHECK(r.type == USB_REPLY_DATA && r.len == HID_STATUS_SIZE);
+    CHECK(r.data[0] == HID_REPORT_ID_STATUS && r.data[29] == 0x5A);
+
+    r = setup(&s, 0xA1, 0x01, 0x0302u, 10);     // Clipped to wLength
+    CHECK(r.type == USB_REPLY_DATA && r.len == 10);
+
+    r = setup(&s, 0xA1, 0x01, 0x0102u, 64);     // Input, not feature
+    CHECK(r.type == USB_REPLY_STALL);
 
     r = setup(&s, RT_DEVICE_IN, 0x00, 0, 2);    // GET_STATUS
     CHECK(r.type == USB_REPLY_DATA && r.len == 2 && r.data[0] == 0 && r.data[1] == 0);
@@ -216,6 +273,7 @@ int main(void)
 {
     return test_pack()
         || test_pack_hat()
+        || test_pack_status()
         || test_device_descriptor()
         || test_configuration_descriptor()
         || test_string_descriptors()

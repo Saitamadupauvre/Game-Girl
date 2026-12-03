@@ -184,6 +184,28 @@ int test_clear_keeps_disabled_counts(void)
 }
 
 
+/* reset_guard_cause() */
+
+int test_cause_maps_each_flag(void)
+{
+    CHECK_HEX(reset_guard_cause(IWDG_RESET), RESET_CAUSE_IWDG | RESET_CAUSE_PIN);
+    CHECK_HEX(reset_guard_cause(POWER_ON_RESET), RESET_CAUSE_POWER | RESET_CAUSE_PIN);
+    CHECK_HEX(reset_guard_cause(RCC_CSR_SFTRSTF), RESET_CAUSE_SOFTWARE);
+    CHECK_HEX(reset_guard_cause(RCC_CSR_WWDGRSTF), RESET_CAUSE_WWDG);
+    CHECK_HEX(reset_guard_cause(RCC_CSR_LPWRRSTF), RESET_CAUSE_LOW_POWER);
+    CHECK_HEX(reset_guard_cause(RCC_CSR_OBLRSTF), RESET_CAUSE_OPTION_BYTE);
+
+    return 0;
+}
+
+int test_cause_ignores_other_bits(void)
+{
+    CHECK_HEX(reset_guard_cause(RCC_CSR_RMVF | 0xFFu), 0u);
+
+    return 0;
+}
+
+
 /* init_reset_guard() and reset_guard_task() */
 
 int test_init_stores_counts_and_resets_breadcrumb(void)
@@ -251,6 +273,31 @@ int test_clean_run_clears_once(void)
     return 0;
 }
 
+int test_boot_snapshot_survives_clean_run(void)
+{
+    boot(IWDG_RESET, FAULT_SUBSYS_USB, COUNT(FAULT_SUBSYS_USB, 1));
+
+    now_ms = 10000u;
+    reset_guard_task();
+    CHECK_HEX(fake_bkp[BKP_HANG_COUNTS], 0u);
+
+    CHECK_HEX(reset_guard_boot_count(FAULT_SUBSYS_USB), 2u);
+    CHECK_HEX(reset_guard_boot_count(FAULT_SUBSYS_INPUT), 0u);
+    CHECK_HEX(reset_guard_boot_cause(), RESET_CAUSE_IWDG | RESET_CAUSE_PIN);
+
+    return 0;
+}
+
+int test_boot_count_out_of_range_is_zero(void)
+{
+    boot(IWDG_RESET, FAULT_SUBSYS_USB, 0xFFFFFFFFu);
+
+    CHECK_HEX(reset_guard_boot_count(FAULT_SUBSYS_COUNT), 0u);
+    CHECK_HEX(reset_guard_boot_count((fault_subsystem_t)0xFF), 0u);
+
+    return 0;
+}
+
 
 int main(void)
 {
@@ -264,11 +311,15 @@ int main(void)
         test_counts_are_per_subsystem,
         test_count_saturates,
         test_clear_keeps_disabled_counts,
+        test_cause_maps_each_flag,
+        test_cause_ignores_other_bits,
         test_init_stores_counts_and_resets_breadcrumb,
         test_init_disables_usb_at_limit,
         test_power_on_reenables_usb,
         test_clean_run_clears_enabled_counts,
         test_clean_run_clears_once,
+        test_boot_snapshot_survives_clean_run,
+        test_boot_count_out_of_range_is_zero,
     };
 
     for (size_t i = 0u; i < (sizeof tests / sizeof tests[0]); i++) {

@@ -5,7 +5,8 @@
   *
   *          This file provides functions to:
   *           + Answer SETUP packets (standard and HID class requests)
-  *           + Pack the buttons into the 2-byte report
+  *           + Pack the buttons into the gamepad report
+  *           + Pack the health snapshot into the status report
   *           + Reset the HID state on a bus reset
   ******************************************************************************
   *
@@ -13,8 +14,16 @@
   * (tests/test_hid.c).
   *
   * Device: VID:PID 0x1209:0x0001 (pid.codes test pair), one HID interface, EP1 interrupt IN
-  * polled every 1 ms. Report: byte 0 = 8 buttons in Linux gamepad order (B, A, X, Y, L, R,
-  * Select, Start), byte 1 low nibble = D-pad hat switch (0 = up, clockwise, 8 = released).
+  * polled every 1 ms. Gamepad report (ID 1): byte 0 = report ID, byte 1 = 8 buttons in Linux
+  * gamepad order (B, A, X, Y, L, R, Select, Start), byte 2 low nibble = D-pad hat switch (0 = up,
+  * clockwise, 8 = released).
+  *
+  * Status report (ID 2): a 30-byte feature report on a vendor page, read by the Pi with GET_REPORT
+  * (hidraw HIDIOCGFEATURE). Its own application collection keeps hid-input from mapping it. Layout
+  * above hid_pack_status().
+  *
+  * GET_REPORT is routed on wValue (high byte = report type, low byte = report ID). Any report the
+  * descriptor doesn't declare is stalled.
   *
   * hid_handle_setup() returns a usb_reply_t (data, zero-length packet or stall) for usb.c to send,
   * and updates hid_state_t (address, configuration, idle rate). Data replies point at static
@@ -58,11 +67,15 @@ enum {
     DESC_HID = 0x21,
     DESC_REPORT = 0x22,
 
+    // wValue >> 8 of GET_REPORT
+    REPORT_TYPE_INPUT = 0x01,
+    REPORT_TYPE_FEATURE = 0x03,
+
     DEVICE_DESC_SIZE = 18,
     CONFIG_DESC_SIZE = 34,
     HID_DESC_SIZE = 9,
     HID_DESC_OFFSET = 18,   // after the configuration and interface descriptors
-    REPORT_DESC_SIZE = 55,
+    REPORT_DESC_SIZE = 80,      // Over one EP0 packet: usb.c sends it as 64 + 16
 
     STRING_MAX_CHARS = 31,
 };
@@ -104,6 +117,7 @@ static const uint8_t report_desc[REPORT_DESC_SIZE] = {
     0x05, 0x01,     // Usage Page (Generic Desktop)
     0x09, 0x05,     // Usage (Game Pad)
     0xA1, 0x01,     // Collection (Application)
+    0x85, 0x01,     //   Report ID (HID_REPORT_ID_GAMEPAD)
     0x05, 0x09,     //   Usage Page (Button)
     0x09, 0x01,     //   Usage (Button 1)
     0x09, 0x02,     //   Usage (Button 2)
@@ -117,18 +131,31 @@ static const uint8_t report_desc[REPORT_DESC_SIZE] = {
     0x25, 0x01,     //   Logical Maximum (1)
     0x75, 0x01,     //   Report Size (1)
     0x95, 0x08,     //   Report Count (8)
-    0x81, 0x02,     //   Input (Data, Var, Abs)              <- byte 0, 8 buttons
+    0x81, 0x02,     //   Input (Data, Var, Abs)              <- byte 1, 8 buttons
     0x05, 0x01,     //   Usage Page (Generic Desktop)
     0x09, 0x39,     //   Usage (Hat switch)
     0x15, 0x00,     //   Logical Minimum (0)
     0x25, 0x07,     //   Logical Maximum (7), 8 is out of range = null state
     0x75, 0x04,     //   Report Size (4)
     0x95, 0x01,     //   Report Count (1)
-    0x81, 0x42,     //   Input (Data, Var, Abs, Null state)  <- byte 1 low nibble
+    0x81, 0x42,     //   Input (Data, Var, Abs, Null state)  <- byte 2 low nibble
     0x75, 0x04,     //   Report Size (4)
     0x95, 0x01,     //   Report Count (1)
-    0x81, 0x03,     //   Input (Const, Var, Abs)             <- byte 1 high nibble
+    0x81, 0x03,     //   Input (Const, Var, Abs)             <- byte 2 high nibble
     0xC0,           // End Collection
+
+    // Status. Every global is set again: the gamepad's Report Size 4 and Logical Max 7 carry over
+    0x06, 0x00, 0xFF,   // Usage Page (Vendor Defined 0xFF00)
+    0x09, 0x01,         // Usage (Vendor 1)
+    0xA1, 0x01,         // Collection (Application)
+    0x85, 0x02,         //   Report ID (HID_REPORT_ID_STATUS)
+    0x09, 0x01,         //   Usage (Vendor 1)
+    0x15, 0x00,         //   Logical Minimum (0)
+    0x26, 0xFF, 0x00,   //   Logical Maximum (255), 2-byte form: 0x25 0xFF would be -1
+    0x75, 0x08,         //   Report Size (8)
+    0x95, HID_STATUS_SIZE - 1u, // Report Count (29)             <- bytes 1-29, after the report ID
+    0xB1, 0x02,         //   Feature (Data, Var, Abs)
+    0xC0,               // End Collection
 };
 
 // btn_t bit behind each button usage above, in usage order: report bit n is set while button_order[n] is held.
@@ -241,7 +268,7 @@ void hid_reset(hid_state_t *state)
 
 hid_report_t hid_pack(uint16_t current)
 {
-    hid_report_t report = {0};
+    hid_report_t report = {.id = HID_REPORT_ID_GAMEPAD};
 
     for (uint8_t i = 0; i < sizeof(button_order) / sizeof(button_order[0]); i++) {
         if ((current & button_order[i]) != 0u) {
@@ -255,6 +282,50 @@ hid_report_t hid_pack(uint16_t current)
     report.hat = hat_lut[vertical + 1][horizontal + 1];
 
     return report;
+}
+
+/*
+ * Status report layout, little-endian, arrays indexed by fault_subsystem_t:
+ *   0  report ID         1  version
+ *   2  active fault x7   9  fault count x7
+ *  16  previous boot's last fault   17  reset cause (RESET_CAUSE_*)
+ *  18  hang count at boot x7        25  replugs this boot
+ *  26  uptime ms, u32
+ */
+enum {
+    STATUS_ID = 0,
+    STATUS_VERSION = 1,
+    STATUS_ACTIVE = 2,
+    STATUS_COUNT = STATUS_ACTIVE + FAULT_SUBSYS_COUNT,
+    STATUS_PREV_BOOT = STATUS_COUNT + FAULT_SUBSYS_COUNT,
+    STATUS_RESET_CAUSE = STATUS_PREV_BOOT + 1,
+    STATUS_HANG = STATUS_RESET_CAUSE + 1,
+    STATUS_REPLUGS = STATUS_HANG + FAULT_SUBSYS_COUNT,
+    STATUS_UPTIME = STATUS_REPLUGS + 1,
+    STATUS_END = STATUS_UPTIME + 4,
+};
+
+// A new subsystem moves every offset: bump HID_STATUS_VERSION and HID_STATUS_SIZE
+_Static_assert(STATUS_END == HID_STATUS_SIZE, "status layout no longer matches HID_STATUS_SIZE");
+
+void hid_pack_status(const hid_status_t *status, uint8_t out[HID_STATUS_SIZE])
+{
+    out[STATUS_ID] = HID_REPORT_ID_STATUS;
+    out[STATUS_VERSION] = HID_STATUS_VERSION;
+
+    for (uint8_t i = 0; i < FAULT_SUBSYS_COUNT; i++) {
+        out[STATUS_ACTIVE + i] = (uint8_t)status->active_fault[i];
+        out[STATUS_COUNT + i] = status->fault_count[i];
+        out[STATUS_HANG + i] = status->hang_count[i];
+    }
+
+    out[STATUS_PREV_BOOT] = (uint8_t)status->prev_boot_fault;
+    out[STATUS_RESET_CAUSE] = status->reset_cause;
+    out[STATUS_REPLUGS] = status->replugs;
+
+    for (uint8_t i = 0; i < 4u; i++) {
+        out[STATUS_UPTIME + i] = (uint8_t)(status->uptime_ms >> (8u * i));
+    }
 }
 
 usb_reply_t hid_handle_setup(const uint8_t setup[HID_SETUP_SIZE], hid_state_t *state)
@@ -295,7 +366,14 @@ usb_reply_t hid_handle_setup(const uint8_t setup[HID_SETUP_SIZE], hid_state_t *s
         return reply_zlp();
 
     case (RT_CLASS_INTERFACE_IN << 8 | REQ_GET_REPORT):
-        return reply_data(state->last_report, sizeof(state->last_report), w_length);
+        switch (w_value) {
+        case (REPORT_TYPE_INPUT << 8 | HID_REPORT_ID_GAMEPAD):
+            return reply_data(state->last_report, sizeof(state->last_report), w_length);
+        case (REPORT_TYPE_FEATURE << 8 | HID_REPORT_ID_STATUS):
+            return reply_data(state->status, sizeof(state->status), w_length);
+        default:
+            return reply_stall();
+        }
 
     case (RT_INTERFACE_OUT << 8 | REQ_SET_INTERFACE):
         return (w_value == 0u) ? reply_zlp() : reply_stall();

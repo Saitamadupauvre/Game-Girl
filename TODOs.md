@@ -48,6 +48,31 @@ Host tests `gamegirl-input-tests` and `gamegirl-timer-tests` pass.
 ## Remaining sprint work (`docs/sprints/non_hardware_firmware.md`)
 
 - [ ] USB status protocol: command IDs, request/response and `gamegirl_status_t` packets, parsing and serialization, plus tests for valid, malformed, truncated and unknown commands.
+- [ ] Fault status report to the Pi. USB is the only link, so it can never carry an active clock or USB fault (those leave USB in `FAILED`); the blink code covers them. It carries the non-USB active faults, the history of recovered faults and why the previous boot ended.
+  - [x] Transport: a vendor-page (`0xFF00`) **feature report, ID 2**, in its own application collection, read with GET_REPORT on EP0. Every report then needs an ID: the gamepad input report is ID 1 (3 bytes). The report descriptor is now 80 bytes.
+  - [ ] `usb.c`: multi-packet EP0 IN. The 80-byte report descriptor is over one 64-byte packet and `ep0_send()` stalls it, so Linux can't bind the gamepad until this is done. `PKTCNT = ceil(len / 64)` (at least 1) in `usb_in_packet_tx()`; `ep0_send()` limit = fits TX FIFO 0 (128 bytes) and EP0 `XFRSIZ` (7 bits, check `DIEPTSIZ0` in RM0456). Later: a ZLP when a reply is a multiple of 64 and shorter than `wLength`.
+  - [ ] `usb.c`: `usb_hid_set_status()` copies the `HID_STATUS_SIZE` bytes into `hid_state.status` with the USB IRQ masked, like `last_report`. The firmware doesn't link until it exists.
+  - [ ] Pi side: `HIDIOCGFEATURE` on `/dev/hidrawN` with `buf[0] = 2`, plus a udev rule for the hidraw node.
+  - [x] `hid_handle_setup()` routes GET_REPORT on `wValue` (high byte = type, low byte = ID): (input, 1) → `last_report`, (feature, 2) → `status`, else stall.
+  - [ ] Optional: one padding bit of the input report's byte 1 as "fault state changed" (vendor usage), so the Pi reads the feature report only when it flips. Check with `evtest` that it creates no event.
+  - [x] Layout v1, 30 bytes, little-endian, arrays indexed by `fault_subsystem_t` (slot 0 = NONE, always 0). `hid_pack_status()` in `hid.c`; `usb_task.c` gathers a `hid_status_t` and publishes it on every `RUNNING` pass. Tests in `test_hid.c` and `test_usb_task.c`:
+
+    | Offset | Size | Field | Source |
+    |---|---|---|---|
+    | 0 | 1 | Report ID `0x02` | fixed |
+    | 1 | 1 | Format version `0x01` | fixed |
+    | 2 | 7 | Active fault per subsystem | `fault_read_active()` |
+    | 9 | 7 | Fault count per subsystem (saturating) | `fault_read_count()` |
+    | 16 | 1 | Last fault of the previous boot | `fault_prev_boot()` |
+    | 17 | 1 | Reset cause, `RESET_CAUSE_*` bits (`reset_guard.h`): 0 POR/BOR, 1 NRST, 2 software, 3 IWDG, 4 WWDG, 5 low-power, 6 option bytes | `reset_guard_boot_cause()` |
+    | 18 | 7 | Hang count per subsystem at boot | `reset_guard_boot_count()` |
+    | 25 | 1 | Soft replugs this boot (saturating) | `replug_total` in `usb_task.c` |
+    | 26 | 4 | Uptime, ms | timer |
+
+    34 bytes left in the 64-byte EP0 packet for battery and charger (v2).
+  - [x] `init_fault()` in `fault.c`, called right after `init_backup()` and before `init_hardware_clock()`: copy `BKP_LAST_FAULT` into a static, then write `FAULT_NONE`, so the slot always means "this boot" and the copy "previous boot". `fault_prev_boot()` returns it; a slot value that isn't a valid `fault_t` reads as `FAULT_NONE`. After a power cut the slot reads 0 (`FAULT_NONE`) and the reset cause shows POR/BOR. Tests in `test_fault.c`: copy and clear, a later `fault_log()` doesn't change the copy, garbage rejected.
+  - [x] `init_reset_guard()` keeps the reset cause (`reset_guard_cause()` maps `RCC_CSR` to the fixed `RESET_CAUSE_*` bits) and the counts right after `reset_guard_decide()`. Without that copy the Pi usually reads 0: the 10 s clean-run clear runs before the Pi has booted. `reset_guard_boot_count(subsys)` gives one byte per subsystem, so the nibble packing stays inside `reset_guard.c`. Tests in `test_reset_guard.c`.
+  - [x] Replug count: `usb_task.c` builds the report itself, so it reports its own `replug_total` (every replug this boot). `replugs` can't be used: a clean run clears it, and the Pi can only read during one.
 - [ ] Battery telemetry: MAX17043 register conversions (VCELL to mV, SOC to %), low and critical battery states, and tests.
 - [ ] Power/shutdown state machine: power-button hold detection and normal / shutdown-requested / waiting-for-host / complete states, with tests.
 - [ ] LED and rumble policies: abstract states and requests, with tests.

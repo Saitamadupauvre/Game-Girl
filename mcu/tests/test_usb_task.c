@@ -7,12 +7,15 @@
 #include "backup.h"
 #include "fault.h"
 #include "hardware_clock.h"
+#include "hid.h"
 #include "inputs.h"
+#include "reset_guard.h"
 #include "timer_api.h"
 
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #define CLOCK_24MHZ     24000000UL
 #define CLOCK_4MHZ      4000000UL
@@ -44,7 +47,7 @@ static uint32_t clock_hz;
 static input_state_t fake_inputs;
 
 static uint32_t init_failures_left;     // init_usb() fails this many times, then succeeds
-static fault_t init_fault;              // What init_usb() returns while failing
+static fault_t usb_init_fault;          // What init_usb() returns while failing
 static uint32_t init_calls;
 static uint32_t hard_reset_calls;
 static uint32_t send_calls;
@@ -57,10 +60,21 @@ static bool pullup_on;
 static uint32_t disconnect_calls;
 static uint32_t connect_calls;
 
+static uint8_t fake_boot_cause;                         // reset_guard_boot_cause()
+static uint8_t fake_boot_counts[FAULT_SUBSYS_COUNT];    // reset_guard_boot_count()
+static uint8_t status_sent[HID_STATUS_SIZE];            // Last usb_hid_set_status() argument
+static uint32_t status_calls;
+
 void backup_write(const uint32_t idx, const uint32_t value)
 {
     (void)idx;      // fault_log() saves the last fault; not checked here
     (void)value;
+}
+
+uint32_t backup_read(const uint32_t idx)
+{
+    (void)idx;      // Only init_fault() reads, and these tests never call it
+    return 0u;
 }
 
 uint32_t time_now_ms(void)
@@ -83,7 +97,7 @@ fault_t init_usb(void)
     init_calls++;
     if (init_failures_left > 0) {
         init_failures_left--;
-        return init_fault;
+        return usb_init_fault;
     }
 
     return FAULT_NONE;
@@ -98,6 +112,22 @@ void usb_hid_send_if_changed(const input_state_t *inputs)
 {
     send_calls++;
     last_sent = inputs;
+}
+
+void usb_hid_set_status(const uint8_t *status)
+{
+    status_calls++;
+    memcpy(status_sent, status, HID_STATUS_SIZE);
+}
+
+uint8_t reset_guard_boot_cause(void)
+{
+    return fake_boot_cause;
+}
+
+uint8_t reset_guard_boot_count(fault_subsystem_t subsys)
+{
+    return (subsys < FAULT_SUBSYS_COUNT) ? fake_boot_counts[subsys] : 0u;
 }
 
 bool usb_waiting_for_host(void)
@@ -138,7 +168,7 @@ static void setup(uint32_t failures, fault_t fault)
     now_ms = 0;
     clock_hz = CLOCK_24MHZ;
     init_failures_left = failures;
-    init_fault = fault;
+    usb_init_fault =fault;
     init_calls = 0;
     hard_reset_calls = 0;
     send_calls = 0;
@@ -151,6 +181,11 @@ static void setup(uint32_t failures, fault_t fault)
     pullup_on = true;
     disconnect_calls = 0;
     connect_calls = 0;
+
+    fake_boot_cause = 0;
+    memset(fake_boot_counts, 0, sizeof(fake_boot_counts));
+    memset(status_sent, 0, sizeof(status_sent));
+    status_calls = 0;
 }
 
 // Host stuck: bus active, a report armed on EP1, and the host never collects it
@@ -233,7 +268,7 @@ int test_active_fault_is_last_attempts_cause(void)
     // Fails 3 times; only the cause that made it give up is active
     setup(UINT32_MAX, FAULT_USB_HSI48);
     run_for_ms(150);                    // 2 attempts with HSI48
-    init_fault = FAULT_USB_VDDUSB;
+    usb_init_fault =FAULT_USB_VDDUSB;
     run_for_ms(1000);
 
     CHECK_EQUAL_U32(init_calls, 3);
@@ -396,6 +431,59 @@ int test_recovery_resets_replug_count(void)
     return 0;
 }
 
+int test_status_published_while_running(void)
+{
+    setup(1, FAULT_USB_HSI48);      // One failed attempt shows in the USB count
+    fake_boot_cause = RESET_CAUSE_IWDG | RESET_CAUSE_PIN;
+    fake_boot_counts[FAULT_SUBSYS_USB] = 1;
+
+    run_for_ms(200);
+
+    CHECK(status_calls > 0);
+    CHECK_EQUAL_U32(status_sent[0], HID_REPORT_ID_STATUS);
+    CHECK_EQUAL_U32(status_sent[1], HID_STATUS_VERSION);
+    CHECK_EQUAL_U32(status_sent[2 + FAULT_SUBSYS_USB], FAULT_NONE);   // Recovered: not active
+    CHECK_EQUAL_U32(status_sent[9 + FAULT_SUBSYS_USB], 1);            // but counted
+    CHECK_EQUAL_U32(status_sent[17], RESET_CAUSE_IWDG | RESET_CAUSE_PIN);
+    CHECK_EQUAL_U32(status_sent[18 + FAULT_SUBSYS_USB], 1);
+
+    // Uptime is the time of the last RUNNING pass
+    const uint32_t uptime = (uint32_t)status_sent[26] | ((uint32_t)status_sent[27] << 8)
+                          | ((uint32_t)status_sent[28] << 16) | ((uint32_t)status_sent[29] << 24);
+    CHECK_EQUAL_U32(uptime, now_ms - 1u);
+
+    return 0;
+}
+
+int test_status_not_published_without_usb(void)
+{
+    setup(0, FAULT_NONE);
+    clock_hz = CLOCK_4MHZ;
+
+    run_for_ms(1000);
+
+    CHECK_EQUAL_U32(status_calls, 0);
+
+    return 0;
+}
+
+int test_status_replugs_survive_recovery(void)
+{
+    // The limit counter is cleared by a clean run; the reported total is not
+    setup(0, FAULT_NONE);
+    run_for_ms(10);
+    host_stalls();
+    run_until_disconnects(2);
+    run_for_ms(200);
+
+    host_waiting = false;
+    run_for_ms(10);
+
+    CHECK_EQUAL_U32(status_sent[25], 2);
+
+    return 0;
+}
+
 int test_unconfigured_does_not_reset_replug_count(void)
 {
     // Bus going idle between replugs is not a recovery
@@ -471,6 +559,18 @@ int main(void)
     }
 
     if (test_unconfigured_does_not_reset_replug_count() != 0) {
+        return 1;
+    }
+
+    if (test_status_published_while_running() != 0) {
+        return 1;
+    }
+
+    if (test_status_not_published_without_usb() != 0) {
+        return 1;
+    }
+
+    if (test_status_replugs_survive_recovery() != 0) {
         return 1;
     }
 
