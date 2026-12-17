@@ -45,7 +45,7 @@
 Out of this branch: the shutdown state machine, the voltage cutoff and power control of the STM32 and Pi go on a branch stacked on this one. The cutoff threshold is still open (`docs/adr/battery-open-questions.md` §3)
 
 ## Pi side
-- [ ] Write a daemon that reads battery data and shutdown requests over USB
+- [ ] Write a daemon that reads battery data and shutdown requests over USB. Status report v2: check byte 1 = `0x02` before decoding; byte 30 `0xFF` means unknown, not 255%
 - [ ] Enable the `gpio-poweroff` overlay so the Pi signals when shutdown is done
 - [ ] Make the STM32 disable the boost converter after the Pi signals it's done
 
@@ -55,6 +55,8 @@ Out of this branch: the shutdown state machine, the voltage cutoff and power con
 - [ ] Test low-battery shutdown from start to finish
 - [ ] Check that `max17043_read_mv()` matches a multimeter reading at the cell
 - [ ] Unplug the gauge and plug it back in: the level goes UNKNOWN with `FAULT_I2C_LOST`, then recovers on its own
+- [ ] No gauge wired: red LED shows the UNKNOWN pattern (3 quick flashes, 5 s off) and status byte 30 reads `0xFF`
+- [ ] Logic analyser on PB8/PB9: 100 kHz SCL, a VERSION then SOC read at boot, one SOC read per second after
 
 ## Work Tomorrow (2026-12-11)
 1. [x] `i2c.h`: `i2c_status_t` and the two prototypes, so the gauge driver can build against it
@@ -62,4 +64,4 @@ Out of this branch: the shutdown state machine, the voltage cutoff and power con
 3. [x] `i2c.c`: the real I2C1 driver; build check for the ARM target (no board to run it yet)
 4. [x] `fault.h`: the I2C fault codes, before `battery.c` logs them
 5. [x] `battery.c` + tests: levels, hysteresis, UNKNOWN, failure counting. Also moved the enum out of `led.h` and added the UNKNOWN pattern in `led.c`
-6. [ ] Integration: `init_battery()` and `battery_task()` in `main.c` (I2C breadcrumb, reset guard check), `battery.c` and `max17043_fuelg.c` in the firmware CMake, `led_task.c` reads `battery_level()`, charger pins, HID report v2
+6. [x] Integration: `init_battery()` and `battery_task()` in `main.c` (I2C breadcrumb, reset guard check), `battery.c` and `max17043_fuelg.c` in the firmware CMake, `led_task.c` reads `battery_level()`, HID report v2. Charger pins left for when the module is chosen (Firmware list above)

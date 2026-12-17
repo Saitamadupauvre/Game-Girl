@@ -68,12 +68,14 @@ Host tests `gamegirl-input-tests` and `gamegirl-timer-tests` pass.
     | 18 | 7 | Hang count per subsystem at boot | `reset_guard_boot_count()` |
     | 25 | 1 | Soft replugs this boot (saturating) | `replug_total` in `usb_task.c` |
     | 26 | 4 | Uptime, ms | timer |
+    | 30 | 1 | Battery %, capped at 100, `0xFF` = unknown (v2) | `battery_percent()` |
+    | 31 | 1 | Charger state: 0 none, 1 charging, 2 charged (v2, always 0 until the charger pins are read) | `usb_task.c` |
 
-    34 bytes left in the 64-byte EP0 packet for battery and charger (v2).
+    v2 is 32 bytes, format version `0x02`. 32 bytes left in the 64-byte EP0 packet.
   - [x] `init_fault()` in `fault.c`, called right after `init_backup()` and before `init_hardware_clock()`: copy `BKP_LAST_FAULT` into a static, then write `FAULT_NONE`, so the slot always means "this boot" and the copy "previous boot". `fault_prev_boot()` returns it; a slot value that isn't a valid `fault_t` reads as `FAULT_NONE`. After a power cut the slot reads 0 (`FAULT_NONE`) and the reset cause shows POR/BOR. Tests in `test_fault.c`: copy and clear, a later `fault_log()` doesn't change the copy, garbage rejected.
   - [x] `init_reset_guard()` keeps the reset cause (`reset_guard_cause()` maps `RCC_CSR` to the fixed `RESET_CAUSE_*` bits) and the counts right after `reset_guard_decide()`. Without that copy the Pi usually reads 0: the 10 s clean-run clear runs before the Pi has booted. `reset_guard_boot_count(subsys)` gives one byte per subsystem, so the nibble packing stays inside `reset_guard.c`. Tests in `test_reset_guard.c`.
   - [x] Replug count: `usb_task.c` builds the report itself, so it reports its own `replug_total` (every replug this boot). `replugs` can't be used: a clean run clears it, and the Pi can only read during one.
-- [ ] Battery telemetry: MAX17043 register conversions (VCELL to mV, SOC to %), low and critical battery states, and tests.
+- [x] Battery telemetry: MAX17043 register conversions (VCELL to mV, SOC to %), low and critical battery states, and tests. I²C driver, gauge driver and battery service on `feat/mcu/power`; charger pins still open (`docs/todos/battery_TODO.md`).
 - [ ] Power/shutdown state machine: power-button hold detection and normal / shutdown-requested / waiting-for-host / complete states, with tests.
 - [ ] LED and rumble policies: abstract states and requests, with tests.
 
