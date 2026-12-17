@@ -1,0 +1,6 @@
+
+build/
+build-mcu/
+.clangd
+.cache
+docs/hardware/rm0456-stm32u5-series.pdf
