@@ -8,7 +8,7 @@
   ******************************************************************************
   *
   * Green: charger connected. Red: off when the battery is OK, solid when low, blinking when
-  * critical, always off while charging. Blue: blink code of the active fault, off when healthy.
+  * critical, three quick flashes then a pause when unknown, always off while charging. Blue: blink code of the active fault, off when healthy.
   *
   * Fault code: N flashes (LED_FAULT_ON_MS lit in each LED_FAULT_SLOT_MS), then LED_FAULT_PAUSE_MS
   * dark, repeated. N = 2 clock fallback, 3 USB start-up, 4 host lost, 5 USB disabled by the reset
@@ -66,6 +66,23 @@ static void handle_critical_battery(led_output_t* output, const led_input_t *inp
     }
 }
 
+static bool flash_code_on(uint32_t flashes, uint32_t slot_ms, uint32_t on_ms, uint32_t pause_ms, uint32_t now_ms)
+{
+    const uint32_t flashing_ms = flashes * slot_ms;
+    const uint32_t t = now_ms % (flashing_ms + pause_ms);
+
+    return (t < flashing_ms) && ((t % slot_ms) < on_ms);
+}
+
+static void handle_unknown_battery(led_output_t* output, const led_input_t *input, uint32_t now_ms)
+{
+    if (is_charging(output, input)) return;
+
+    output->battery_led = flash_code_on(LED_UNKNOWN_FLASHES, LED_UNKNOWN_SLOT_MS, LED_UNKNOWN_ON_MS,
+                                        LED_UNKNOWN_PAUSE_MS, now_ms);
+    output->charging_led = false;
+}
+
 // Number of flashes for a fault, 0 = not shown. Codes and their meaning: docs/mcu/services/led.md
 static uint32_t fault_flash_count(fault_t sys_fault)
 {
@@ -95,10 +112,7 @@ static bool fault_led_on(fault_t sys_fault, uint32_t now_ms)
         return false;
     }
 
-    const uint32_t flashing_ms = flashes * LED_FAULT_SLOT_MS;
-    const uint32_t t = now_ms % (flashing_ms + LED_FAULT_PAUSE_MS);
-
-    return (t < flashing_ms) && ((t % LED_FAULT_SLOT_MS) < LED_FAULT_ON_MS);
+    return flash_code_on(flashes, LED_FAULT_SLOT_MS, LED_FAULT_ON_MS, LED_FAULT_PAUSE_MS, now_ms);
 }
 
 led_output_t update_led_outputs(const led_input_t *input, uint32_t now_ms)
@@ -106,6 +120,9 @@ led_output_t update_led_outputs(const led_input_t *input, uint32_t now_ms)
     led_output_t output = {0};
 
     switch (input->battery_level) {
+        case BATTERY_LEVEL_UNKNOWN:
+            handle_unknown_battery(&output, input, now_ms);
+            break;
         case BATTERY_LEVEL_OK:
             handle_ok_battery(&output, input);
             break;

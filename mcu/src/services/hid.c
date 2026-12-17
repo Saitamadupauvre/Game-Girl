@@ -18,7 +18,7 @@
   * gamepad order (B, A, X, Y, L, R, Select, Start), byte 2 low nibble = D-pad hat switch (0 = up,
   * clockwise, 8 = released).
   *
-  * Status report (ID 2): a 30-byte feature report on a vendor page, read by the Pi with GET_REPORT
+  * Status report (ID 2): a 32-byte feature report on a vendor page, read by the Pi with GET_REPORT
   * (hidraw HIDIOCGFEATURE). Its own application collection keeps hid-input from mapping it. Layout
   * above hid_pack_status().
   *
@@ -153,7 +153,7 @@ static const uint8_t report_desc[REPORT_DESC_SIZE] = {
     0x15, 0x00,         //   Logical Minimum (0)
     0x26, 0xFF, 0x00,   //   Logical Maximum (255), 2-byte form: 0x25 0xFF would be -1
     0x75, 0x08,         //   Report Size (8)
-    0x95, HID_STATUS_SIZE - 1u, // Report Count (29)             <- bytes 1-29, after the report ID
+    0x95, HID_STATUS_SIZE - 1u, // Report Count (31)             <- bytes 1-31, after the report ID
     0xB1, 0x02,         //   Feature (Data, Var, Abs)
     0xC0,               // End Collection
 };
@@ -291,6 +291,7 @@ hid_report_t hid_pack(uint16_t current)
  *  16  previous boot's last fault   17  reset cause (RESET_CAUSE_*)
  *  18  hang count at boot x7        25  replugs this boot
  *  26  uptime ms, u32
+ *  30  battery %, 0xFF = unknown    31  charger state (0 none, 1 charging, 2 charged)
  */
 enum {
     STATUS_ID = 0,
@@ -302,7 +303,9 @@ enum {
     STATUS_HANG = STATUS_RESET_CAUSE + 1,
     STATUS_REPLUGS = STATUS_HANG + FAULT_SUBSYS_COUNT,
     STATUS_UPTIME = STATUS_REPLUGS + 1,
-    STATUS_END = STATUS_UPTIME + 4,
+    STATUS_BATTERY = STATUS_UPTIME + 4,
+    STATUS_CHARGER = STATUS_BATTERY + 1,
+    STATUS_END = STATUS_CHARGER + 1,
 };
 
 // A new subsystem moves every offset: bump HID_STATUS_VERSION and HID_STATUS_SIZE
@@ -326,6 +329,9 @@ void hid_pack_status(const hid_status_t *status, uint8_t out[HID_STATUS_SIZE])
     for (uint8_t i = 0; i < 4u; i++) {
         out[STATUS_UPTIME + i] = (uint8_t)(status->uptime_ms >> (8u * i));
     }
+
+    out[STATUS_BATTERY] = status->battery_percent;
+    out[STATUS_CHARGER] = status->charger_state;
 }
 
 usb_reply_t hid_handle_setup(const uint8_t setup[HID_SETUP_SIZE], hid_state_t *state)
