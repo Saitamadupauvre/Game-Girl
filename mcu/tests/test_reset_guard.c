@@ -231,6 +231,17 @@ int test_init_disables_usb_at_limit(void)
     return 0;
 }
 
+int test_init_disables_i2c_at_limit(void)
+{
+    boot(IWDG_RESET, FAULT_SUBSYS_I2C, COUNT(FAULT_SUBSYS_I2C, 2));
+
+    CHECK(!reset_guard_enabled(FAULT_SUBSYS_I2C));
+    CHECK(reset_guard_enabled(FAULT_SUBSYS_USB));
+    CHECK_HEX(fault_read_active(FAULT_SUBSYS_I2C), FAULT_I2C_HANG);
+
+    return 0;
+}
+
 int test_power_on_reenables_usb(void)
 {
     boot(POWER_ON_RESET, FAULT_SUBSYS_USB, COUNT(FAULT_SUBSYS_USB, 3));
@@ -315,6 +326,7 @@ int main(void)
         test_cause_ignores_other_bits,
         test_init_stores_counts_and_resets_breadcrumb,
         test_init_disables_usb_at_limit,
+        test_init_disables_i2c_at_limit,
         test_power_on_reenables_usb,
         test_clean_run_clears_enabled_counts,
         test_clean_run_clears_once,

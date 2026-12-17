@@ -13,6 +13,7 @@
   */
 
 #include "led.h"
+#include "battery.h"
 #include "fault.h"
 #include "gpio.h"
 #include "timer_api.h"
@@ -20,10 +21,10 @@
 
 void led_task(void)
 {
-    // No charger or battery driver yet: green and red stay off until the battery service fills these in
+    // No charger driver yet: green stays off until the charger pins are read
     const led_input_t input = {
         .charger_connected = false,
-        .battery_level = BATTERY_LEVEL_OK,
+        .battery_level = battery_level(),
         .active_fault = fault_first_active(),
     };
 

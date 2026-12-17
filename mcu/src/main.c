@@ -9,19 +9,21 @@
   ******************************************************************************
   *
   * Start-up order: backup domain first (so even a clock fault is saved), clock, GPIO, timer,
-  * reset guard, then the watchdog last. A failed init does not stop the boot: the module falls
+  * reset guard, I2C and the battery service, then the watchdog last. A failed init does not stop the boot: the module falls
   * back (the clock stays at 4 MHz) and the fault is logged. USB is not started here but by
   * usb_task(), which retries on its own.
   *
   * Superloop: kick the watchdog, run the reset guard, then each task. No task blocks. Before each
   * task a breadcrumb names the subsystem, so after a watchdog reset reset_guard.c knows which one
-  * hung and can disable it (USB only).
+  * hung and can disable it (USB and I2C).
   ******************************************************************************
   */
 
+#include "battery.h"
 #include "fault.h"
 #include "gpio.h"
 #include "hardware_clock.h"
+#include "i2c.h"
 #include "inputs.h"
 #include "led.h"
 #include "timer.h"
@@ -39,6 +41,11 @@ static void handle_tasks(void)
     breadcrumb_set(FAULT_SUBSYS_USB);
     if (reset_guard_enabled(FAULT_SUBSYS_USB)) {
         usb_task();
+    }
+
+    breadcrumb_set(FAULT_SUBSYS_I2C);
+    if (reset_guard_enabled(FAULT_SUBSYS_I2C)) {
+        battery_task();
     }
 
     breadcrumb_set(FAULT_SUBSYS_NONE);
@@ -60,6 +67,17 @@ static void init_system(void)
     init_GPIO();
     init_timer();
     init_reset_guard();
+
+    // After init_reset_guard(): a bus that hung the loop 3 times is left untouched
+    if (reset_guard_enabled(FAULT_SUBSYS_I2C)) {
+        init_fault = init_i2c();
+        if (init_fault != FAULT_NONE) {
+            fault_log(init_fault);
+            fault_set_failure(init_fault);     // No I2C1 kernel clock until the next reset
+        } else {
+            init_battery();
+        }
+    }
 
     init_fault = init_watchdog();
     if (init_fault != FAULT_NONE) {

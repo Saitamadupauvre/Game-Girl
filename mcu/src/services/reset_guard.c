@@ -22,7 +22,7 @@
   *
   * Rules:
   *   - Any reset other than the watchdog clears every count.
-  *   - A disableable subsystem (USB, later I2C) is turned off once its count reaches GUARD_LIMIT.
+  *   - A disableable subsystem (USB, I2C) is turned off once its count reaches GUARD_LIMIT.
   *     INPUT and POWER are never disabled.
   *   - After GUARD_CLEAN_RUN_MS without a hang, the counts of the enabled subsystems are cleared.
   *     A disabled subsystem stays off until the next non-watchdog reset.
@@ -48,8 +48,8 @@
 #define GUARD_COUNT_MAX     0xFu        // 4-bit counter: saturates instead of spilling into the next one
 #define GUARD_CLEAN_RUN_MS  10000UL     // Running this long without a hang clears the enabled counters
 
-// Subsystems the console can run without. INPUT and POWER are never disabled. Add I2C with the gauge driver.
-#define GUARD_DISABLEABLE   (1u << FAULT_SUBSYS_USB)
+// Subsystems the console can run without. INPUT and POWER are never disabled. Without I2C the battery level stays unknown
+#define GUARD_DISABLEABLE   ((1u << FAULT_SUBSYS_USB) | (1u << FAULT_SUBSYS_I2C))
 
 
 static uint32_t counts;
@@ -155,6 +155,10 @@ void init_reset_guard(void)
     if (reset_guard_is_disabled(counts, FAULT_SUBSYS_USB)) {
         fault_log(FAULT_USB_HANG);
         fault_set_failure(FAULT_USB_HANG);
+    }
+    if (reset_guard_is_disabled(counts, FAULT_SUBSYS_I2C)) {
+        fault_log(FAULT_I2C_HANG);
+        fault_set_failure(FAULT_I2C_HANG);
     }
 
     for (uint32_t subsys = 0u; subsys < (uint32_t)FAULT_SUBSYS_COUNT; subsys++) {

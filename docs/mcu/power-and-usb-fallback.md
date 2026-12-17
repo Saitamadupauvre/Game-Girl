@@ -116,7 +116,7 @@ Degraded modes, decided here rather than at runtime:
 | Breadcrumb | Disableable | After 3 watchdog resets in a row |
 |---|---|---|
 | USB | yes | `usb_task()` skipped, core held in reset, `FAULT_USB_HANG` active |
-| I2C (fuel gauge) | yes, once the driver exists | gauge task skipped, battery "unknown", `FAULT_I2C_HANG` active |
+| I2C (fuel gauge) | yes | gauge task skipped, battery "unknown", `FAULT_I2C_HANG` active |
 | POWER | no | log `FAULT_SYS_WATCHDOG_LOOP`, keep rebooting |
 | INPUT | no | same as POWER: no point running without buttons |
 | NONE (main loop itself) | n/a | counted under SYS, nothing disabled |

@@ -32,6 +32,7 @@
   */
 
 #include "usb.h"
+#include "battery.h"
 #include "fault.h"
 #include "hardware_clock.h"
 #include "hid.h"
@@ -92,6 +93,8 @@ static void publish_status(void)
     status.reset_cause = reset_guard_boot_cause();
     status.replugs = replug_total;
     status.uptime_ms = time_now_ms();
+    status.battery_percent = battery_percent();
+    status.charger_state = 0u;      // No charger driver yet: always "none"
 
     uint8_t packed[HID_STATUS_SIZE];
     hid_pack_status(&status, packed);

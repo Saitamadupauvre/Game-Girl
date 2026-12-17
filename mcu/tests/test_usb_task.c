@@ -62,6 +62,7 @@ static uint32_t connect_calls;
 
 static uint8_t fake_boot_cause;                         // reset_guard_boot_cause()
 static uint8_t fake_boot_counts[FAULT_SUBSYS_COUNT];    // reset_guard_boot_count()
+static uint8_t fake_battery_percent;                    // battery_percent()
 static uint8_t status_sent[HID_STATUS_SIZE];            // Last usb_hid_set_status() argument
 static uint32_t status_calls;
 
@@ -130,6 +131,11 @@ uint8_t reset_guard_boot_count(fault_subsystem_t subsys)
     return (subsys < FAULT_SUBSYS_COUNT) ? fake_boot_counts[subsys] : 0u;
 }
 
+uint8_t battery_percent(void)
+{
+    return fake_battery_percent;
+}
+
 bool usb_waiting_for_host(void)
 {
     return host_waiting;
@@ -184,6 +190,7 @@ static void setup(uint32_t failures, fault_t fault)
 
     fake_boot_cause = 0;
     memset(fake_boot_counts, 0, sizeof(fake_boot_counts));
+    fake_battery_percent = 0u;
     memset(status_sent, 0, sizeof(status_sent));
     status_calls = 0;
 }
@@ -436,6 +443,7 @@ int test_status_published_while_running(void)
     setup(1, FAULT_USB_HSI48);      // One failed attempt shows in the USB count
     fake_boot_cause = RESET_CAUSE_IWDG | RESET_CAUSE_PIN;
     fake_boot_counts[FAULT_SUBSYS_USB] = 1;
+    fake_battery_percent = 64u;
 
     run_for_ms(200);
 
@@ -446,6 +454,7 @@ int test_status_published_while_running(void)
     CHECK_EQUAL_U32(status_sent[9 + FAULT_SUBSYS_USB], 1);            // but counted
     CHECK_EQUAL_U32(status_sent[17], RESET_CAUSE_IWDG | RESET_CAUSE_PIN);
     CHECK_EQUAL_U32(status_sent[18 + FAULT_SUBSYS_USB], 1);
+    CHECK_EQUAL_U32(status_sent[30], 64);
 
     // Uptime is the time of the last RUNNING pass
     const uint32_t uptime = (uint32_t)status_sent[26] | ((uint32_t)status_sent[27] << 8)
