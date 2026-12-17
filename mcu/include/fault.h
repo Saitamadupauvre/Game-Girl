@@ -39,6 +39,10 @@ typedef enum {
     FAULT_SYS_WATCHDOG_LOOP     = 0x30,     // Too many watchdog resets in a row (#42)
     FAULT_SYS_HARDFAULT         = 0x31,     // Reached the HardFault handler (needs startup code, #46)
     FAULT_SYS_WATCHDOG_CONFIG   = 0x32,     // IWDG_SR never cleared after writing PR/RLR: still runs, on whichever values were applied
+
+    FAULT_I2C_INIT              = 0x50,     // RCC_CR.HSIRDY never set: no I2C1 kernel clock, battery level stays unknown
+    FAULT_I2C_LOST              = 0x51,     // Gauge stopped answering after init (battery.c, failed polls)
+    FAULT_I2C_HANG              = 0x52,     // 3 watchdog resets in a row with the I2C breadcrumb: I2C disabled
 } fault_t;
 
 // Which part of the firmware a fault or a breadcrumb points to (high nibble of a fault_t).

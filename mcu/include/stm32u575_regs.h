@@ -39,6 +39,7 @@
 // RCC_APB1ENR1 bits
 
 #define RCC_APB1ENR1_TIM2EN         (1UL << 0)
+#define RCC_APB1ENR1_I2C1EN         (1UL << 21)
 
 // TIM2
 
@@ -269,6 +270,8 @@
 #define RCC_CR_MSISRDY  (1UL << 2)
 #define RCC_CR_HSI48ON (1UL << 12)
 #define RCC_CR_HSI48RDY (1UL << 13)
+#define RCC_CR_HSION    (1UL << 8)      // HSI16 Clock used by I2C1
+#define RCC_CR_HSIRDY   (1UL << 10)
 
 // RCC_ICSCR1. RM0456 11.8.2
 
@@ -280,13 +283,13 @@
 // RCC AHB3 clock enable and kernel clock selection
 
 #define RCC_AHB3ENR_OFFSET  0x00000094UL
-#define RCC_AHB3ENR     MMIO32(RCC_BASE_NS + RCC_AHB3ENR_OFFSET)
+#define RCC_AHB3ENR         MMIO32(RCC_BASE_NS + RCC_AHB3ENR_OFFSET)
 #define RCC_AHB3ENR_PWREN   (1UL << 2)
 
 // RCC AHB2 peripheral reset (RM0456 11.8.22). Set then clear by software: 1 holds the block in reset
 
 #define RCC_AHB2RSTR1_OFFSET    0x00000064UL
-#define RCC_AHB2RSTR1   MMIO32(RCC_BASE_NS + RCC_AHB2RSTR1_OFFSET)
+#define RCC_AHB2RSTR1           MMIO32(RCC_BASE_NS + RCC_AHB2RSTR1_OFFSET)
 #define RCC_AHB2RSTR1_OTGRST    (1UL << 14)     // Hard OTG_FS reset
 
 // RCC APB3 clock enable (RM0456 11.8.36)
@@ -315,6 +318,10 @@
 #define RCC_CCIPR1      MMIO32(RCC_BASE_NS + RCC_CCIPR1_OFFSET)
 #define RCC_CCIPR1_ICLKSEL_Msk  (0x3UL << 26)    // 00 = HSI48
 #define RCC_CCIPR1_ICLKSEL_HSI48 (0UL << 26)
+
+// I2C1 kernel clock. HSI16 stays 16 MHz even when MSIS falls back to 4 MHz, so TIMINGR stays valid
+#define RCC_CCIPR1_I2C1SEL_Msk   (0x3UL << 10)   // 00 PCLK1, 01 SYSCLK, 10 HSI16, 11 MSIK
+#define RCC_CCIPR1_I2C1SEL_HSI16 (0x2UL << 10)
 
 // PWR
 
@@ -359,6 +366,9 @@
 #define GPIOA_AFRH      MMIO32(GPIOA_BASE_NS + GPIO_AFRH_OFFSET)
 
 #define GPIO_AF10_USB   0xAUL
+#define GPIO_AF4_I2C1   0x4UL   // PB8 SCL, PB9 SDA (DS13737 alternate function table)
+
+#define GPIO_OTYPER_OFFSET  0x00000004UL    // RM0456 13.4.2. 1 bit per pin: 0 push-pull, 1 open-drain
 
 // GPIOB User LEDs (UM2861 7.5): LD1 green PC7, LD2 blue PB7, LD3 red PG2. Active high, driven through a transistor.
 
@@ -370,6 +380,10 @@
 
 #define GPIOB_MODER     MMIO32(GPIOB_BASE_NS + GPIO_MODER_OFFSET)
 #define GPIOB_BSRR      MMIO32(GPIOB_BASE_NS + GPIO_BSRR_OFFSET)
+#define GPIOB_OTYPER    MMIO32(GPIOB_BASE_NS + GPIO_OTYPER_OFFSET)
+#define GPIOB_PUPDR     MMIO32(GPIOB_BASE_NS + GPIO_PUPDR_OFFSET)
+#define GPIOB_IDR       MMIO32(GPIOB_BASE_NS + GPIO_IDR_OFFSET)
+#define GPIOB_AFRH      MMIO32(GPIOB_BASE_NS + GPIO_AFRH_OFFSET)
 #define GPIOC_MODER     MMIO32(GPIOC_BASE_NS + GPIO_MODER_OFFSET)
 #define GPIOC_BSRR      MMIO32(GPIOC_BASE_NS + GPIO_BSRR_OFFSET)
 #define GPIOG_MODER     MMIO32(GPIOG_BASE_NS + GPIO_MODER_OFFSET)
@@ -378,6 +392,58 @@
 #define LED_GREEN_PIN   7u      // PC7, LD1
 #define LED_BLUE_PIN    7u      // PB7, LD2
 #define LED_RED_PIN     2u      // PG2, LD3
+
+// I2C1 to the fuel gauge: Arduino header D15 / D14 on the Nucleo (UM2861)
+#define I2C1_SCL_PIN    8u      // PB8
+#define I2C1_SDA_PIN    9u      // PB9
+
+// I2C1. RM0456 65.9. Controller mode, polled: only the registers and bits the driver uses
+#define I2C1_BASE_NS    0x40005400UL
+
+#define I2C_CR1_OFFSET      0x00000000UL
+#define I2C_CR2_OFFSET      0x00000004UL
+#define I2C_TIMINGR_OFFSET  0x00000010UL    // Write only while PE = 0
+#define I2C_ISR_OFFSET      0x00000018UL
+#define I2C_ICR_OFFSET      0x0000001CUL
+#define I2C_RXDR_OFFSET     0x00000024UL
+#define I2C_TXDR_OFFSET     0x00000028UL
+
+#define I2C1_CR1        MMIO32(I2C1_BASE_NS + I2C_CR1_OFFSET)
+#define I2C1_CR2        MMIO32(I2C1_BASE_NS + I2C_CR2_OFFSET)
+#define I2C1_TIMINGR    MMIO32(I2C1_BASE_NS + I2C_TIMINGR_OFFSET)
+#define I2C1_ISR        MMIO32(I2C1_BASE_NS + I2C_ISR_OFFSET)
+#define I2C1_ICR        MMIO32(I2C1_BASE_NS + I2C_ICR_OFFSET)
+#define I2C1_RXDR       MMIO32(I2C1_BASE_NS + I2C_RXDR_OFFSET)
+#define I2C1_TXDR       MMIO32(I2C1_BASE_NS + I2C_TXDR_OFFSET)
+
+#define I2C_CR1_PE              (1UL << 0)      // 0 resets the state machine and status flags; keep low >= 3 APB cycles
+
+// CR2: must not change while START is set
+#define I2C_CR2_SADD_Pos        1U              // 7-bit address goes in SADD[7:1]
+#define I2C_CR2_SADD_Msk        (0x7FUL << I2C_CR2_SADD_Pos)
+#define I2C_CR2_RD_WRN          (1UL << 10)     // 1 = read
+#define I2C_CR2_START           (1UL << 13)     // Also sends a repeated START when set at TC
+#define I2C_CR2_STOP            (1UL << 14)
+#define I2C_CR2_NBYTES_Pos      16U
+#define I2C_CR2_NBYTES_Msk      (0xFFUL << I2C_CR2_NBYTES_Pos)
+#define I2C_CR2_AUTOEND         (1UL << 25)     // 1 = STOP after NBYTES; 0 = TC set, SCL held for a repeated START
+
+// ISR flags
+#define I2C_ISR_TXE             (1UL << 0)
+#define I2C_ISR_TXIS            (1UL << 1)      // TXDR empty, write the next byte
+#define I2C_ISR_RXNE            (1UL << 2)      // RXDR full, read it
+#define I2C_ISR_NACKF           (1UL << 4)      // Target refused a byte; hardware sends STOP itself
+#define I2C_ISR_STOPF           (1UL << 5)
+#define I2C_ISR_TC              (1UL << 6)      // NBYTES done with AUTOEND = 0
+#define I2C_ISR_BERR            (1UL << 8)      // Misplaced START/STOP
+#define I2C_ISR_ARLO            (1UL << 9)      // Arbitration lost
+#define I2C_ISR_BUSY            (1UL << 15)
+
+// ICR: write 1 to clear the ISR flag at the same position
+#define I2C_ICR_NACKCF          (1UL << 4)
+#define I2C_ICR_STOPCF          (1UL << 5)
+#define I2C_ICR_BERRCF          (1UL << 8)
+#define I2C_ICR_ARLOCF          (1UL << 9)
 
 // NVIC
 
@@ -462,6 +528,9 @@
 #define GPIO_AFRH_SHIFT(pin)        (((uint32_t)(pin) - 8UL) * 4UL)
 #define GPIO_AFRH_MASK(pin)         (0xFUL << GPIO_AFRH_SHIFT(pin))
 #define GPIO_AFRH_AF(pin, af)       ((uint32_t)(af) << GPIO_AFRH_SHIFT(pin))
+
+/* OTYPER uses one bit per pin. */
+#define GPIO_OTYPE_OD(pin)          (1UL << (uint32_t)(pin))
 
 /* IDR uses one bit per pin. */
 #define GPIO_IDR_PIN_BIT(pin)           (1UL << (uint32_t)(pin))

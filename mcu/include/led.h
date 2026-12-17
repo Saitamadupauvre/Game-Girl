@@ -5,7 +5,8 @@
  * The console has three status LEDs:
  *  - **Charging LED (green)**: solid on while the charger is connected.
  *  - **Battery LED (red)**: off when the battery is OK, solid on when low,
- *    blinking when critical. Always off while charging: the green LED
+ *    blinking when critical, three quick flashes then a pause when unknown.
+ *    Always off while charging: the green LED
  *    already tells the user the battery is being taken care of.
  *  - **Fault LED (blue)**: blink code of the active fault, off when healthy.
  *    It has its own LED so it never clashes with the battery patterns.
@@ -19,6 +20,7 @@
 #ifndef LED_H
     #define LED_H
 
+    #include "battery.h"
     #include "fault.h"
     #include <stdbool.h>
     #include <stdint.h>
@@ -59,13 +61,17 @@ _Static_assert(LED_FAULT_PAUSE_MS > LED_FAULT_SLOT_MS,
                "The pause must be longer than a flash slot, or codes run together");
 
 /**
- * @brief Battery charge level, as classified by the battery service.
+ * @brief Unknown battery level: quick flashes, then a long pause, repeated.
+ *
+ * Each flash takes one slot of LED_UNKNOWN_SLOT_MS, lit for the first LED_UNKNOWN_ON_MS.
  */
-typedef enum {
-    BATTERY_LEVEL_OK,       /**< 35% and above. */
-    BATTERY_LEVEL_LOW,      /**< Below 35%. */
-    BATTERY_LEVEL_CRITICAL, /**< Below 15%. */
-} battery_level_t;
+    #define LED_UNKNOWN_FLASHES     3u
+    #define LED_UNKNOWN_SLOT_MS     200u
+    #define LED_UNKNOWN_ON_MS       100u
+    #define LED_UNKNOWN_PAUSE_MS    5000u
+
+_Static_assert(LED_UNKNOWN_ON_MS > 0u && LED_UNKNOWN_ON_MS < LED_UNKNOWN_SLOT_MS,
+               "LED_UNKNOWN_ON_MS must be in (0, LED_UNKNOWN_SLOT_MS)");
 
 /**
  * @brief System facts the LED policy decides from.

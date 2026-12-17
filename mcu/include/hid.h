@@ -9,8 +9,8 @@
 
     #define HID_SETUP_SIZE      8u
     #define HID_REPORT_SIZE     3u
-    #define HID_STATUS_SIZE     30u     // Report ID included
-    #define HID_STATUS_VERSION  1u      // Bump when the status layout changes; the Pi decodes by it
+    #define HID_STATUS_SIZE     32u     // Report ID included
+    #define HID_STATUS_VERSION  2u      // Bump when the status layout changes; the Pi decodes by it
 
     #define HID_REPORT_ID_GAMEPAD   1u  // Input, EP1
     #define HID_REPORT_ID_STATUS    2u  // Feature, GET_REPORT on EP0
@@ -33,6 +33,8 @@ typedef struct {
     uint8_t hang_count[FAULT_SUBSYS_COUNT];     // reset_guard_boot_count()
     uint8_t replugs;                            // Soft replugs this boot, saturating
     uint32_t uptime_ms;
+    uint8_t battery_percent;                    // battery_percent(), BATTERY_PERCENT_UNKNOWN = 0xFF
+    uint8_t charger_state;                      // 0 none, 1 charging, 2 charged
 } hid_status_t;
 
 // Everything the control requests change. usb.c owns one instance, hid.c only reads and writes the copy it is given.
