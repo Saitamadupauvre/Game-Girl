@@ -11,7 +11,7 @@ The service only makes decisions. It never touches GPIO or any register. `mcu/sr
 | LED | Colour | Nucleo | Meaning |
 |---|---|---|---|
 | Charging LED (`charging_led`) | green | LD1, PC7 | charger connected |
-| Battery LED (`battery_led`) | red | LD3, PG2 | battery low or critical |
+| Battery LED (`battery_led`) | red | LD3, PG2 | battery low, critical or unknown |
 | Fault LED (`fault_led`) | blue | LD2, PB7 | blink code of the active fault |
 
 All three are active high, driven through a transistor (UM2861 §7.5). PG2 is on the VDDIO2 supply, so `init_GPIO()` sets `PWR_SVMCR.IO2SV` before using it. On the Nucleo, VDDIO2 follows VDD_MCU (SB28 ON, UM2861 §7.4.5 Table 9).
@@ -23,6 +23,7 @@ All three are active high, driven through a transistor (UM2861 §7.5). PG2 is on
 | unplugged | `BATTERY_LEVEL_OK` | off | off |
 | unplugged | `BATTERY_LEVEL_LOW` | off | solid on |
 | unplugged | `BATTERY_LEVEL_CRITICAL` | off | blinking |
+| unplugged | `BATTERY_LEVEL_UNKNOWN` | off | 3 quick flashes, then 5 s off |
 | plugged in | any | on | off |
 
 - The green LED follows `charger_connected` only.
@@ -31,7 +32,7 @@ All three are active high, driven through a transistor (UM2861 §7.5). PG2 is on
 
 Battery thresholds (35% low, 15% critical) are decided by the battery service. The LED service only receives the resulting `battery_level_t`.
 
-There is no charger or battery driver yet: `led_task()` passes "unplugged, OK", so green and red stay off for now.
+There is no charger driver yet: `led_task()` passes "unplugged", so green stays off. The level comes from `battery_level()`.
 
 ## Fault Policy (blue)
 
@@ -67,6 +68,8 @@ t           = now_ms % (flashing_ms + LED_FAULT_PAUSE_MS)
 blue on  <=>  t < flashing_ms  and  t % LED_FAULT_SLOT_MS < LED_FAULT_ON_MS
 ```
 
+Unknown battery (red): the same pattern with N = `LED_UNKNOWN_FLASHES` and the `LED_UNKNOWN_*` slot, on and pause times.
+
 | Constant | Default | Meaning |
 |---|---|---|
 | `LED_CRITICAL_BLINK_PERIOD_MS` | 250 ms | one full on + off cycle |
@@ -74,6 +77,10 @@ blue on  <=>  t < flashing_ms  and  t % LED_FAULT_SLOT_MS < LED_FAULT_ON_MS
 | `LED_FAULT_SLOT_MS` | 500 ms | one flash: on, then off |
 | `LED_FAULT_ON_MS` | 200 ms | on phase within each slot |
 | `LED_FAULT_PAUSE_MS` | 1500 ms | dark gap before the code repeats |
+| `LED_UNKNOWN_FLASHES` | 3 | quick flashes while the battery level is unknown |
+| `LED_UNKNOWN_SLOT_MS` | 200 ms | one unknown flash: on, then off |
+| `LED_UNKNOWN_ON_MS` | 100 ms | on phase within each slot |
+| `LED_UNKNOWN_PAUSE_MS` | 5000 ms | dark gap before the flashes repeat |
 
 The pause is three slots long, so the gap between codes is clearly longer than the gap between flashes. `_Static_assert`s in `led.h` reject an on time of 0 or one not shorter than its period or slot.
 
@@ -87,6 +94,7 @@ The same input and time always give the same output. When the 32-bit millisecond
 - green follows the charger at every battery level;
 - red solid when low, off when OK;
 - critical blink boundaries (`0`, `ON_MS - 1`, `ON_MS`, `PERIOD - 1`, `PERIOD`, far future);
+- unknown flash code: each flash's boundaries, dark pause, repeat;
 - red off while charging;
 - exact duty cycle over one period;
 - blue off for unknown codes;
