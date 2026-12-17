@@ -85,3 +85,29 @@ target_compile_features(gamegirl-reset-guard-tests PRIVATE c_std_17)
 gamegirl_enable_warnings(gamegirl-reset-guard-tests)
 
 add_test(NAME gamegirl-reset-guard-tests COMMAND gamegirl-reset-guard-tests)
+
+# i2c.c is not linked: test_max17043.c fakes i2c_read_reg()
+add_executable(gamegirl-max17043-tests
+    test_max17043.c
+    ../src/drivers/max17043_fuelg.c
+)
+
+target_include_directories(gamegirl-max17043-tests PRIVATE ../include)
+target_compile_features(gamegirl-max17043-tests PRIVATE c_std_17)
+gamegirl_enable_warnings(gamegirl-max17043-tests)
+
+add_test(NAME gamegirl-max17043-tests COMMAND gamegirl-max17043-tests)
+
+# max17043_fuelg.c, timer.c and backup.c are not linked: test_battery.c fakes them
+add_executable(gamegirl-battery-tests
+    test_battery.c
+    ../src/services/battery.c
+    ../src/services/fault.c
+    ../src/common/timer_api.c
+)
+
+target_include_directories(gamegirl-battery-tests PRIVATE ../include)
+target_compile_features(gamegirl-battery-tests PRIVATE c_std_17)
+gamegirl_enable_warnings(gamegirl-battery-tests)
+
+add_test(NAME gamegirl-battery-tests COMMAND gamegirl-battery-tests)

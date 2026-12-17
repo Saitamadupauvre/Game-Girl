@@ -61,10 +61,10 @@ static int test_all_off_when_idle(void)
 static int test_charging_led_follows_charger(void)
 {
     const battery_level_t levels[] = {
-        BATTERY_LEVEL_OK, BATTERY_LEVEL_LOW, BATTERY_LEVEL_CRITICAL,
+        BATTERY_LEVEL_UNKNOWN, BATTERY_LEVEL_OK, BATTERY_LEVEL_LOW, BATTERY_LEVEL_CRITICAL,
     };
 
-    for (size_t l = 0; l < 3u; ++l) {
+    for (size_t l = 0; l < (sizeof levels / sizeof levels[0]); ++l) {
         for (size_t i = 0; i < SAMPLE_COUNT; ++i) {
             CHECK_BOOL(outputs_at(true, levels[l], sample_times[i]).charging_led,
                 true);
@@ -125,13 +125,36 @@ static int test_battery_led_blinks_when_critical(void)
     return 0;
 }
 
+static int test_battery_led_unknown_flash_code(void)
+{
+    const uint32_t flashing_ms = LED_UNKNOWN_FLASHES * LED_UNKNOWN_SLOT_MS;
+    const uint32_t period = flashing_ms + LED_UNKNOWN_PAUSE_MS;
+
+    // Each flash: lit for ON_MS, dark for the rest of its slot
+    for (uint32_t f = 0u; f < LED_UNKNOWN_FLASHES; ++f) {
+        const uint32_t slot = f * LED_UNKNOWN_SLOT_MS;
+
+        CHECK_BOOL(outputs_at(false, BATTERY_LEVEL_UNKNOWN, slot).battery_led, true);
+        CHECK_BOOL(outputs_at(false, BATTERY_LEVEL_UNKNOWN, slot + LED_UNKNOWN_ON_MS - 1u).battery_led, true);
+        CHECK_BOOL(outputs_at(false, BATTERY_LEVEL_UNKNOWN, slot + LED_UNKNOWN_ON_MS).battery_led, false);
+    }
+
+    // Dark for the whole pause, then the code repeats
+    for (uint32_t t = flashing_ms; t < period; ++t) {
+        CHECK_BOOL(outputs_at(false, BATTERY_LEVEL_UNKNOWN, t).battery_led, false);
+    }
+    CHECK_BOOL(outputs_at(false, BATTERY_LEVEL_UNKNOWN, period).battery_led, true);
+
+    return 0;
+}
+
 static int test_red_led_off_while_charging(void)
 {
     const battery_level_t levels[] = {
-        BATTERY_LEVEL_OK, BATTERY_LEVEL_LOW, BATTERY_LEVEL_CRITICAL,
+        BATTERY_LEVEL_UNKNOWN, BATTERY_LEVEL_OK, BATTERY_LEVEL_LOW, BATTERY_LEVEL_CRITICAL,
     };
 
-    for (size_t l = 0; l < 3u; ++l) {
+    for (size_t l = 0; l < (sizeof levels / sizeof levels[0]); ++l) {
         for (uint32_t t = 0; t < 3u * PERIOD; ++t) {
             CHECK_BOOL(outputs_at(true, levels[l], t).battery_led, false);
         }
@@ -293,10 +316,10 @@ static int test_fault_led_pause_then_repeat(void)
 static int test_fault_does_not_change_red_or_green(void)
 {
     const battery_level_t levels[] = {
-        BATTERY_LEVEL_OK, BATTERY_LEVEL_LOW, BATTERY_LEVEL_CRITICAL,
+        BATTERY_LEVEL_UNKNOWN, BATTERY_LEVEL_OK, BATTERY_LEVEL_LOW, BATTERY_LEVEL_CRITICAL,
     };
 
-    for (size_t l = 0; l < 3u; ++l) {
+    for (size_t l = 0; l < (sizeof levels / sizeof levels[0]); ++l) {
         for (uint32_t charger = 0; charger < 2u; ++charger) {
             for (uint32_t t = 0; t < 3000u; ++t) {
                 const led_input_t healthy = {
@@ -326,6 +349,7 @@ int main(void)
     RUN_TEST(test_battery_led_solid_when_low);
     RUN_TEST(test_battery_led_off_when_ok);
     RUN_TEST(test_battery_led_blinks_when_critical);
+    RUN_TEST(test_battery_led_unknown_flash_code);
     RUN_TEST(test_red_led_off_while_charging);
     RUN_TEST(test_critical_blink_duty_cycle);
     RUN_TEST(test_input_is_not_modified);
