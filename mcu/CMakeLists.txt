@@ -12,6 +12,8 @@ add_executable(gamegirl-firmware
     src/drivers/timer.c
     src/drivers/watchdog.c
     src/drivers/backup.c
+    src/drivers/i2c.c
+    src/drivers/max17043_fuelg.c
     src/common/timer_api.c
     src/services/inputs.c
     src/services/input_task.c
@@ -22,6 +24,7 @@ add_executable(gamegirl-firmware
     src/services/led_task.c
     src/services/fault.c
     src/services/reset_guard.c
+    src/services/battery.c
 )
 
 set_target_properties(gamegirl-firmware PROPERTIES
